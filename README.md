@@ -4,7 +4,7 @@
 
 ## 安装
 
-在 AstrBot 4.30.0-beta.2 或兼容版本上，将本目录复制为运行实例的 `data/plugins/astrbot_plugin_oa`，然后重载插件或重启 AstrBot。如果设置了 `ASTRBOT_ROOT`，请使用该目录下的 `data/plugins`。
+在 AstrBot 4.29.4 或兼容版本上，将本目录复制为运行实例的 `data/plugins/astrbot_plugin_oa`，然后重载插件或重启 AstrBot。如果设置了 `ASTRBOT_ROOT`，请使用该目录下的 `data/plugins`。
 
 在测试群中确认机器人可以发送带回调按钮的 Markdown 卡片，并在群设置中启用「机器人主动在群聊内发言」。如果指派或查询时 QQ 没有提供成员 @ 信息，将「机器人可获取的群聊消息范围」设为「获取群内全部消息」。Webhook 接入需在 QQ 开放平台订阅按钮交互事件和所用的群消息事件。[QQ 官方机器人 WebSocket 配置](https://github.com/AstrBotDevs/AstrBot/blob/master/docs/zh/platform/qqofficial/websockets.md) · [Webhook 配置](https://github.com/AstrBotDevs/AstrBot/blob/master/docs/zh/platform/qqofficial/webhook.md)
 

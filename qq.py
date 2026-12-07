@@ -50,17 +50,21 @@ class QQOAInputFilter(filter.CustomFilter):
         # QQ can omit the bot from mentions and address it by the group OpenID.
         bot_id = str(source.group_openid)
         mentions = {bot_id: At(qq=bot_id)}
-        for member in source.mentions or ():
-            marker_id = getattr(member, "id", None)
-            member_id = getattr(member, "member_openid", None) or marker_id
+        raw_data = getattr(source, "raw_data", None)
+        raw_mentions = raw_data.get("mentions") if isinstance(raw_data, dict) else None
+        # AstrBot 4.29.4 preserves the raw nickname but drops it from SDK objects.
+        for member in (
+            raw_mentions if isinstance(raw_mentions, list) else source.mentions or ()
+        ):
+            fields = member if isinstance(member, dict) else vars(member)
+            marker_id = fields.get("id")
+            member_id = fields.get("member_openid") or marker_id
             if not member_id:
                 continue
-            if getattr(member, "is_you", False) is True:
+            if fields.get("is_you") is True:
                 component = At(qq=bot_id)
             else:
-                name = getattr(member, "member_nickname", None) or getattr(
-                    member, "username", ""
-                )
+                name = fields.get("member_nickname") or fields.get("username")
                 component = At(qq=str(member_id), name=str(name or ""))
             for alias in (marker_id, member_id):
                 if alias:
