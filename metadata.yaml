@@ -1,0 +1,10 @@
+name: astrbot_plugin_oa
+display_name: 群任务 OA
+desc: 在 QQ 群里用卡片布置、查询、修改和跟进任务，并在截止前一天和当天定时提醒。
+version: '0.1.0'
+author: OA contributors
+astrbot_version: '>=4.30.0b2,<5'
+support_platforms:
+  - qq_official
+  - qq_official_webhook
+repo: https://github.com/xingzhiyou/astrbot_plugin_oa
