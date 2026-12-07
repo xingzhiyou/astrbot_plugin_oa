@@ -2,7 +2,7 @@
 
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 import pytest_asyncio
@@ -15,7 +15,8 @@ from astrbot.core.platform.sources.qqofficial.qqofficial_message_event import (
 )
 from astrbot_plugin_oa import interaction
 from astrbot_plugin_oa.interaction import OAInteraction, task_card
-from astrbot_plugin_oa.store import TaskStore
+from astrbot_plugin_oa.reminders import ReminderService
+from astrbot_plugin_oa.store import NO_DEADLINE, TaskStore
 
 GROUP = "qq:GroupMessage:group-a"
 OTHER_GROUP = "qq:GroupMessage:group-b"
@@ -55,6 +56,40 @@ async def _reply(ui, actor, *parts, scope=GROUP, mentions=()):
     event.get_messages.return_value = [At(qq="bot"), *parts]
     event.message_obj = SimpleNamespace(raw_message=SimpleNamespace(mentions=mentions))
     return await ui.on_message(event, scope)
+
+
+@pytest.mark.asyncio
+async def test_task_without_time_stays_open_and_can_gain_or_clear_a_deadline(oa):
+    ui, store = oa
+    await _click(ui, ui.panel(), "布置任务", "alice")
+    confirmation = await _reply(ui, "alice", At(qq="bob"), Plain(" 整理知识库"))
+    assert "长期任务" in confirmation.get_plain_text()
+    detail = await _click(ui, confirmation, "确认提交", "alice")
+    first = (await store.list_open_tasks())[0]
+    assert first.deadline == NO_DEADLINE
+    assert "已逾期" not in detail.get_plain_text()
+
+    send = AsyncMock()
+    worker = ReminderService(store.path, store, send)
+    await worker.initialize()
+    await worker.run_once()
+    send.assert_not_awaited()
+
+    menu = await _click(ui, detail, "修改", "bob")
+    await _click(ui, menu, "截止时间", "bob")
+    confirmation = await _reply(ui, "bob", Plain("OA 明天18:00"))
+    detail = await _click(ui, confirmation, "确认提交", "bob")
+    assert (await store.get(GROUP, first.id)).deadline > 0
+
+    menu = await _click(ui, detail, "修改", "alice")
+    await _click(ui, menu, "截止时间", "alice")
+    confirmation = await _reply(ui, "alice", Plain("OA 长期"))
+    detail = await _click(ui, confirmation, "确认提交", "alice")
+    assert (await store.get(GROUP, first.id)).deadline == NO_DEADLINE
+    history = await _click(ui, detail, "操作记录", "alice")
+    assert "长期任务" in history.get_plain_text()
+    await worker.run_once()
+    send.assert_not_awaited()
 
 
 @pytest.mark.asyncio

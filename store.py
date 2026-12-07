@@ -13,6 +13,8 @@ _TASK_COLUMNS = (
     "content, deadline, remind_from, status, version, reminder_revision"
 )
 _SQLITE_MAX_INTEGER = (1 << 63) - 1
+# Valid deadlines are future Unix timestamps. Zero fits the existing schema.
+NO_DEADLINE = 0
 _MAX_DEADLINE = 253_402_271_999  # 9999-12-31 23:59:59 UTC+08:00
 
 
@@ -116,7 +118,7 @@ class TaskStore:
         assignee_id: str,
         assignee_name: str,
         content: str,
-        deadline: int,
+        deadline: int | None = None,
         *,
         request_id: str,
     ) -> Task:
@@ -129,7 +131,7 @@ class TaskStore:
             assignee_id: OpenID of the assigned member.
             assignee_name: Display name of the assigned member.
             content: Task description.
-            deadline: Deadline as Unix seconds.
+            deadline: Deadline as Unix seconds, if the task has one.
             request_id: Stable draft identifier reused for every confirmation.
 
         Returns:
@@ -160,7 +162,9 @@ class TaskStore:
                 return Task(**dict(previous))
 
             now = int(time())
-            if type(deadline) is not int or not now < deadline <= _MAX_DEADLINE:
+            if deadline is not None and (
+                type(deadline) is not int or not now < deadline <= _MAX_DEADLINE
+            ):
                 raise TaskError("invalid")
             async with db.execute(
                 """
@@ -176,7 +180,7 @@ class TaskStore:
                     assignee_id,
                     assignee_name,
                     content.strip(),
-                    deadline,
+                    NO_DEADLINE if deadline is None else deadline,
                     now,
                     request_id,
                 ),
@@ -280,7 +284,7 @@ class TaskStore:
             params.append(creator_id)
         params.extend((limit, offset))
 
-        order = "id DESC" if history else "deadline, id"
+        order = "id DESC" if history else f"deadline = {NO_DEADLINE}, deadline, id"
         async with (
             self._connect() as db,
             db.execute(
@@ -326,7 +330,7 @@ class TaskStore:
             actor_name: Display name of that member.
             version: Task version shown on the member's card.
             content: Replacement task description if provided.
-            deadline: Replacement deadline as Unix seconds if provided.
+            deadline: Replacement Unix deadline or NO_DEADLINE to clear it.
             assignee_id: Replacement assignee OpenID if provided.
             assignee_name: Name associated with the replacement assignee.
             status: A terminal status if the task is being closed.
@@ -367,7 +371,11 @@ class TaskStore:
             deadline_changed = deadline is not None and deadline != task.deadline
             if deadline is not None and (
                 type(deadline) is not int
-                or (deadline_changed and not now < deadline <= _MAX_DEADLINE)
+                or (
+                    deadline_changed
+                    and deadline != NO_DEADLINE
+                    and not now < deadline <= _MAX_DEADLINE
+                )
             ):
                 raise TaskError("invalid")
             new_name = task.assignee_name

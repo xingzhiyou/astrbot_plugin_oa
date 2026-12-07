@@ -10,7 +10,7 @@ import aiosqlite
 
 from astrbot import logger
 
-from .store import Task, TaskError, TaskStore
+from .store import NO_DEADLINE, Task, TaskError, TaskStore
 
 BEIJING = timezone(timedelta(hours=8), name="Asia/Shanghai")
 _DAY_SECONDS = 24 * 60 * 60
@@ -78,6 +78,8 @@ class ReminderService:
     async def run_once(self) -> None:
         """Deliver eligible reminders that still fall on their Beijing date."""
         for task in await self._store.list_open_tasks():
+            if task.deadline == NO_DEADLINE:
+                continue
             deadline = datetime.fromtimestamp(task.deadline, BEIJING)
             midnight = int(deadline.replace(hour=0, minute=0, second=0).timestamp())
             day_before = midnight - _DAY_SECONDS + _REMINDER_HOUR_SECONDS

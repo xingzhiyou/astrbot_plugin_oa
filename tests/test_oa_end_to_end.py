@@ -222,17 +222,27 @@ async def test_three_members_follow_a_task_from_assignment_to_reminder(
 
     await plugin.initialize()
     try:
-        panel = await message(creator, "/oa")
-        prompt = await click(creator, panel, "布置任务")
-        assert "@负责人" in prompt["markdown"]["content"]
         confirmation = await message(
-            creator, f"{deadline.month}月{deadline.day}号 提交周报", (target,)
+            creator,
+            f"/oa {at_assignee} {deadline.month}月{deadline.day}号 提交周报",
+            (target,),
+            address_bot=False,
         )
         assert "23:59" in confirmation["markdown"]["content"]
         assigned = await click(creator, confirmation, "确认提交")
         assert "任务已布置" in assigned["markdown"]["content"]
         assert "负责人：小王" in assigned["markdown"]["content"]
 
+        mine = await message(assignee, "/oa 任务", address_bot=False)
+        assert "提交周报" in mine["markdown"]["content"]
+        looked_up = await message(
+            viewer, f"/oa 任务 {at_assignee}", (target,), address_bot=False
+        )
+        assert "提交周报" in looked_up["markdown"]["content"]
+        viewer_tasks = await click(viewer, looked_up, "查查我的")
+        assert "提交周报" not in viewer_tasks["markdown"]["content"]
+
+        panel = await message(viewer, "/oa", address_bot=False)
         await click(viewer, panel, "按负责人查询")
         listing = await message(
             viewer,

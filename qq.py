@@ -95,8 +95,6 @@ class QQOAInputFilter(filter.CustomFilter):
         opens_panel = args == ["/oa"] and not any(
             isinstance(part, At) and part.qq != bot_id for part in messages
         )
-        if args and args[0] == "/oa" and not opens_panel:
-            return False
         messages.extend(
             part for part in event.get_messages() if not isinstance(part, (At, Plain))
         )

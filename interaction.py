@@ -19,14 +19,14 @@ from astrbot.api.message_components import (
 )
 
 from .reminders import BEIJING
-from .store import Task, TaskError, TaskStore
+from .store import NO_DEADLINE, Task, TaskError, TaskStore
 
 BUTTON_PREFIX = "astrbot_oa:"
 _DRAFT_SECONDS = 300
 _PAGE_SIZE = 4
 _CONTENT_LIMIT = 300
 _MEMBER_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
-_INPUT_PREFIX = re.compile(r"^oa(?:\s+|$)", re.IGNORECASE)
+_INPUT_PREFIX = re.compile(r"^/?oa(?:\s+|$)", re.IGNORECASE)
 _AT_ALL_TAG = re.compile(r'<@!?all>|<qqbot-at-user\s+id="all"\s*/>', re.IGNORECASE)
 _DEADLINE = re.compile(
     r"(?:(\d{4}-\d{2}-\d{2})[ \t]+|(今天|明天|后天)[ \t]*)"
@@ -35,12 +35,15 @@ _DEADLINE = re.compile(
 _MONTH_DAY = re.compile(
     r"(\d{1,2})月(\d{1,2})(?:日|号)(?:[ \t]*(\d{1,2})[:：](\d{2}))?(?=\s|$)"
 )
+_DEADLINE_LIKE = re.compile(
+    r"^(?:\d{4}-\d{1,2}-\d|\d{1,2}月\d|(?:今天|明天|后天)\s*\d)"
+)
 _PROMPTS = {
-    "create": "请发送 @机器人 @负责人 明天18:00 任务内容。也可写 12月9号 任务内容，默认当天23:59。",
-    "person": "请直接发送 @机器人 @要查询的成员。",
-    "assignee": "请直接发送 @机器人 @新的负责人。",
-    "deadline": "请 @机器人，发送 OA 新截止时间，例如 OA 明天18:00。",
-    "content": "请 @机器人，发送 OA 新任务内容。",
+    "create": "请发送 /oa @负责人 任务内容。不填截止时间即为长期任务。也可在内容前加 明天18:00 或 12月9号。",
+    "person": "请直接发送 @要查询的成员。",
+    "assignee": "请直接发送 @新的负责人。",
+    "deadline": "请发送 OA 明天18:00 设置截止时间，或发送 OA 长期 取消截止时间。",
+    "content": "请发送 OA 新任务内容。",
 }
 _CHANGE_LABELS = {
     "created": "布置了任务",
@@ -138,9 +141,21 @@ def _local_time(timestamp: int) -> str:
     return datetime.fromtimestamp(timestamp, BEIJING).strftime("%Y-%m-%d %H:%M")
 
 
+def _deadline_label(deadline: int) -> str:
+    return (
+        "长期任务"
+        if deadline == NO_DEADLINE
+        else f"截止：{_local_time(deadline)}（北京时间）"
+    )
+
+
 def _status(task: Task) -> str:
     if task.status == "open":
-        return "已逾期" if task.deadline <= time() else "待完成"
+        return (
+            "已逾期"
+            if task.deadline != NO_DEADLINE and task.deadline <= time()
+            else "待完成"
+        )
     return "已完成" if task.status == "completed" else "已取消"
 
 
@@ -163,7 +178,7 @@ def task_card(
             f"内容：{_escape(task.content)}",
             f"布置人：{_member_name(task.creator_name, task.creator_id)}",
             f"负责人：{_member_name(task.assignee_name, task.assignee_id)}",
-            f"截止：{_local_time(task.deadline)}（北京时间）",
+            _deadline_label(task.deadline),
         )
     )
     data = {"scope": task.scope, "task_id": task.id, "version": task.version}
@@ -186,7 +201,11 @@ def task_card(
     return _card(
         text,
         actions,
-        [_button("history", "操作记录", **data), _button("panel", "OA 面板")],
+        [
+            _button("history", "操作记录", **data),
+            _button("mine", "查查我的"),
+            _button("panel", "OA 面板"),
+        ],
         at=at,
     )
 
@@ -251,7 +270,7 @@ class OAInteraction:
             "OA 任务",
             [_button("create", "布置任务"), _button("person", "按负责人查询")],
             [
-                _button("mine", "我负责的"),
+                _button("mine", "查查我的"),
                 _button("assigned", "我布置的"),
                 _button("list", "本群任务"),
             ],
@@ -324,7 +343,7 @@ class OAInteraction:
         messages: list[BaseMessageComponent] | None = None,
         bot_id: str | None = None,
     ) -> MessageChain | None:
-        """Accept a marked text reply for the sender's active draft.
+        """Accept a direct assignment or a reply to the sender's active draft.
 
         Args:
             event: Incoming QQ group message with attributed mention components.
@@ -343,6 +362,40 @@ class OAInteraction:
         prefix = _INPUT_PREFIX.match(text)
         self_id = event.get_self_id() if bot_id is None else bot_id
         key = (scope, event.get_sender_id())
+        mentions = [
+            part
+            for part in messages
+            if isinstance(part, At) and str(part.qq) != self_id
+        ]
+        if prefix is not None and text.startswith("/"):
+            command = text[prefix.end() :].split(maxsplit=1)
+            if command and command[0] == "任务":
+                if (
+                    len(command) > 1
+                    or len(mentions) > 1
+                    or (
+                        mentions
+                        and (
+                            isinstance(mentions[0], AtAll)
+                            or str(mentions[0].qq).casefold() == "all"
+                            or not _MEMBER_ID.fullmatch(str(mentions[0].qq))
+                        )
+                    )
+                ):
+                    return _card(
+                        "发送 /oa 任务 查看自己的任务，或只 @ 一位群成员查询。",
+                        [_button("mine", "查查我的")],
+                    )
+                member_id = str(mentions[0].qq) if mentions else key[1]
+                member_name = (
+                    mentions[0].name or "" if mentions else event.get_sender_name()
+                )
+                return await self._task_list(scope, "assignee", member_id, member_name)
+            # Duplicate deliveries of one QQ message share a creation request ID.
+            message_id = event.message_obj.message_id or uuid4().hex
+            self._drafts[key] = _Draft(
+                "create", f"qq-command:{message_id}", monotonic() + _DRAFT_SECONDS
+            )
         draft = self._drafts.get(key)
         if draft is None or draft.expires_at <= monotonic():
             self._drafts.pop(key, None)
@@ -355,7 +408,7 @@ class OAInteraction:
             return None
         if prefix is None:
             if draft.action == "create":
-                if not (_DEADLINE.match(text) or _MONTH_DAY.match(text)):
+                if not text or not mentions:
                     return None
             elif draft.action not in {"person", "assignee"} or text:
                 return None
@@ -365,11 +418,6 @@ class OAInteraction:
         if draft.confirming:
             return _card("请在上一张卡片确认或放弃操作。", controls)
 
-        mentions = [
-            part
-            for part in messages
-            if isinstance(part, At) and str(part.qq) != self_id
-        ]
         needs_member = draft.action in {"create", "person", "assignee"}
         if needs_member:
             if (
@@ -428,7 +476,11 @@ class OAInteraction:
             return await self._task_list(scope, "assignee", member_id, member_name)
 
         deadline = None
-        if draft.action in {"create", "deadline"}:
+        if draft.action == "deadline" and text in {"长期", "长期任务", "无截止时间"}:
+            deadline, text = NO_DEADLINE, ""
+        elif draft.action == "deadline" or (
+            draft.action == "create" and _DEADLINE_LIKE.match(text)
+        ):
             try:
                 deadline, text = _read_deadline(text)
             except ValueError:
@@ -456,8 +508,10 @@ class OAInteraction:
         ]
         if member_id:
             lines.append(f"负责人：{_member_name(member_name, member_id)}")
-        if deadline is not None:
-            lines.append(f"截止：{_local_time(deadline)}（北京时间）")
+        if draft.action == "create" or deadline is not None:
+            lines.append(
+                _deadline_label(deadline if deadline is not None else NO_DEADLINE)
+            )
         if content is not None:
             lines.append(f"内容：{_escape(content)}")
         return _card(
@@ -540,7 +594,7 @@ class OAInteraction:
         scope, actor_id = key
         actor_name = actor_name or draft.actor_name
         if draft.action == "create":
-            assert draft.content is not None and draft.deadline is not None
+            assert draft.content is not None
             assert draft.assignee_id is not None and draft.assignee_name is not None
             task = await self._store.create(
                 scope,
@@ -686,7 +740,7 @@ class OAInteraction:
             lines.append(
                 f"#{task.id} {_escape(summary)} · {_status(task)}\n"
                 f"负责人：{_member_name(task.assignee_name, task.assignee_id)} · "
-                f"截止：{_local_time(task.deadline)}"
+                f"{_deadline_label(task.deadline)}"
             )
             items.append(
                 _button(
@@ -733,6 +787,7 @@ class OAInteraction:
                     history=not history,
                     **context,
                 ),
+                _button("mine", "查查我的"),
                 _button("panel", "OA 面板"),
             )
         )
@@ -760,8 +815,8 @@ class OAInteraction:
             )
             if change.action == "deadline" and change.old_value and change.new_value:
                 line += (
-                    f"\n{_local_time(int(change.old_value))} → "
-                    f"{_local_time(int(change.new_value))}"
+                    f"\n{_deadline_label(int(change.old_value))} → "
+                    f"{_deadline_label(int(change.new_value))}"
                 )
             elif change.action in {"content", "assignee"} and change.new_value:
                 line += "\n新值：" + _escape(" ".join(change.new_value.split())[:75])
